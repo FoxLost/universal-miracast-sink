@@ -47,7 +47,7 @@ name=Miracast Sink (On-Demand Root)
 version=v$VNAME
 versionCode=$VCODE
 author=foxlost
-description=Optional normal-app installer; Miracast Sink requests narrow root access only during sink sessions. No system overlay or boot service.
+description=Optional normal-app installer; root check on app launch and narrow helpers during sink sessions. No system overlay or boot service.
 PROPS
 : > "$STAGE/module/skip_mount"
 chmod 755 "$STAGE/module/customize.sh"

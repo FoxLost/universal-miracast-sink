@@ -1,8 +1,8 @@
 # Universal Miracast Sink
 
-A Miracast (Wi-Fi Display) receiver for rooted Android 10+ devices. The APK runs with its own application UID; a narrow root bridge is started only during a sink session. Platform signing, system-app installation, and LSPosed are not required.
+A Miracast (Wi-Fi Display) receiver for rooted Android 10+ devices. The APK runs with its own application UID. Opening the dashboard performs a read-only `su` availability check; the Wi-Fi/root bridge is started only during a sink session. Platform signing, system-app installation, and LSPosed are not required.
 
-**Current version**: v1.22 (versionCode 23)
+**Current version**: v1.23 (versionCode 24)
 
 ## Little story about this project:
 I have Xiaomi Pad 6 that has Miracast Sink mode built in to devices (com.xiaomi.miralink) that works on newer android 14 (HyperOS 2) and i want to implement that so my Second devices can become like viewfinder when using camera and another,
@@ -110,6 +110,31 @@ Categories are `SINK`, `P2P`, `WFD`, `DHCP`, `RTSP`, `RTP`, `MEDIA`, `UIBC`, and
 One-shot events are deduplicated, and noisy packet/error paths are rate-limited (5 seconds by default), keeping the panel bounded while exposing lifecycle, address resolution, negotiation, transport, UIBC, and decoder failures.
 
 The package-level implementation notes are in [`app/src/main/java/foxlost/miracast/sink/README.md`](app/src/main/java/foxlost/miracast/sink/README.md).
+
+## v1.23 — Startup root access notification
+
+- After Android runtime-permission dialogs finish, opening the dashboard runs
+  `su -c 'test "$(id -u)" = 0'` off the UI thread, with a 60-second deadline.
+- Successful verification shows a short confirmation. Missing/blocked `su`,
+  denial, a non-root UID or timeout shows an in-app dialog explaining how to
+  enable Miracast Sink under Magisk/KernelSU Superuser and check again.
+- The existing main button becomes Check Root Access when authorization is
+  missing; it cannot start the sink until a probe succeeds. Stop and Return for
+  an existing session remain available. No extra dashboard panel is added.
+- The retained ViewModel prevents duplicate probes on rotation or ordinary
+  player/settings returns. Clearing it cancels the wait and terminates the
+  pending client. A failed check can be retried explicitly without a prompt loop.
+- The probe does not start Miracast, change Wi-Fi, install modules, grant itself
+  root, or alter any root-manager policy. A working `su` does not prove that a
+  ROM permits every Wi-Fi Display/SELinux operation used during a real session.
+
+Verification: **311 JVM tests across 43 suites passed**, no failures/errors/skips;
+debug lint reports **0 errors, 33 warnings**. Production default-launcher smoke
+used isolated `su`/UID fixtures for root, non-root, denial, missing executable,
+and timeout with client-exit verification. Regression coverage also verifies
+interrupted-process cleanup. Release signing, ZIP CRCs and embedded APK identity
+passed. No Android device was attached, so actual manager prompts and dashboard
+rendering remain physical-device checks.
 
 ## v1.22 — Live-player return, audio priming and connection recovery
 
@@ -494,12 +519,12 @@ To use an existing application key, set `MIRACAST_KEYSTORE`, `MIRACAST_KEY_ALIAS
 The APK is independently installable:
 
 ```bash
-adb install -r app/build/outputs/apk/release/MiracastSink-v1.22.apk
+adb install -r app/build/outputs/apk/release/MiracastSink-v1.23.apk
 ```
 
-Grant location/nearby-device permissions and approve root for the app when starting a sink session. Root processes are not started merely by booting Android or installing the APK.
+Grant location/nearby-device permissions and approve the app's startup root check. If no root-manager prompt appears, open Magisk/KernelSU Superuser, enable Miracast Sink manually, return and tap Check again or Check Root Access. Root processes are not started merely by booting Android or installing the APK; session Wi-Fi helpers still start only when the sink is started.
 
-Alternatively, open the release APK from a file browser and allow that browser to install unknown apps when Android requests it. No Magisk/KernelSU module or LSPosed is required: approve the application's normal runtime permissions, then grant its `su` request in the root manager when starting the sink. The optional ZIP installs the identical ordinary-UID APK, so switching between APK and ZIP installation does not create a separate package or grant extra permissions. Updating an existing ordinary-UID build requires the same application signing certificate; old platform-signed/shared-UID overlays require the migration below.
+Alternatively, open the release APK from a file browser and allow that browser to install unknown apps when Android requests it. No Magisk/KernelSU module or LSPosed is required: approve the application's normal runtime permissions, then grant its startup `su` request in the root manager. The optional ZIP installs the identical ordinary-UID APK, so switching between APK and ZIP installation does not create a separate package or grant extra permissions. Updating an existing ordinary-UID build requires the same application signing certificate; old platform-signed/shared-UID overlays require the migration below.
 
 The optional Magisk/KernelSU bundle installs the same APK as an ordinary app through PackageManager while the module installer is running. Install it from the root manager in a fully booted Android system, not recovery. Its id is `miracast-sink-root`; it contains `skip_mount`, no `system/` overlay, no boot script, and no permission/SELinux modifications. Removing the module leaves the installed application and its data intact.
 

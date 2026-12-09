@@ -11,6 +11,13 @@ Jetpack Compose dashboard for starting/stopping the sink, returning to a live pl
 The **Activity** panel retains the newest 12 in-memory events and exposes all of them through an independently scrollable, multiline list. Rows show only `category / message`; timestamps are intentionally not displayed. Starting a new sink session clears the previous tail. This is diagnostic telemetry, not durable logging or an event bus.
 The log flow is collected inside that panel, so diagnostic events do not recompose the entire dashboard.
 
+### `RootAccessCheck.kt` / `RootAccessProbe.kt` — Startup root notification
+
+Main waits for runtime-permission prompts to finish and for a resumed dashboard before starting the check. The retained ViewModel runs a fixed, read-only `su -c 'test "$(id -u)" = 0'` command on interruptible IO with a 60-second deadline. Success requires the UID test and process exit to succeed, not merely finding `su` or running `id` as an ordinary user. Process output is redirected to `/dev/null`, avoiding pipe backpressure; timeout/cancellation terminates the owned client.
+
+A successful result produces one Toast while resumed. Missing/blocked root, rejection and timeout show a dismissible Material dialog with Magisk/KernelSU Superuser instructions and Check again. Dismissing it leaves the existing main button as Check Root Access, not an unauthorized Start action. Checking disables that action, but active-session Stop/Return remain available. Results are retained across rotation and ordinary player/settings returns; retries are explicit, so a denied manager prompt cannot cause a request loop. ViewModel clearing cancels the probe. No Wi-Fi bridge, P2P negotiation, application-data mutation, boot hook or automatic root-manager policy modification occurs.
+
+
 ### `SessionNavigation.kt` — Active-player ownership
 
 The service authorizes a generation/attempt/port snapshot and a unique owner lease. A retained player is reordered to the foreground instead of creating a second receiver. Stale bind/destroy callbacks cannot retire a replacement in the same generation. Destroying the current streaming player hides Return until media-only recovery rebinds the same authorized endpoints; it does not create a new P2P group or RTSP connection. Stop, failure and session replacement invalidate both the snapshot and lease.

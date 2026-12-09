@@ -1,6 +1,6 @@
 id=miracast-sink-root
 name=Miracast Sink (On-Demand Root)
-version=v1.22
-versionCode=23
+version=v1.23
+versionCode=24
 author=foxlost
-description=Optional normal-app installer; narrow root access only during sink sessions. No system overlay or boot service.
+description=Optional normal-app installer; root check on app launch and narrow helpers during sink sessions. No system overlay or boot service.

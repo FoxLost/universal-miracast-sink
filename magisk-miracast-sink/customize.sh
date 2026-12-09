@@ -54,6 +54,6 @@ fi
 touch "$MODPATH/skip_mount"
 set_perm "$MODPATH/customize.sh" 0 0 0755
 set_perm "$APK" 0 0 0644
-ui_print "- Normal app installed. Grant root only when starting a sink session."
+ui_print "- Normal app installed. Open it and approve its startup root check."
 ui_print "- No system overlay, boot service, or reboot is required by this bundle."
 ui_print "- Removing this module will not remove the installed app or its data."

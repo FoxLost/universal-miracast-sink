@@ -32,11 +32,15 @@ import androidx.lifecycle.ViewModelProvider
 class MainActivity : ComponentActivity() {
     private var deviceName by mutableStateOf("")
     private lateinit var reset: NavigationReset
+    private lateinit var rootAccess: RootAccessCheck
+    private var resumed by mutableStateOf(false)
+    private var requestingPermissions by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         SettingsManager.init(this)
         reset = ViewModelProvider(this)[NavigationReset::class.java]
+        rootAccess = ViewModelProvider(this)[RootAccessCheck::class.java]
         if (!reset.pending && reset.completedAction == null) {
             savedInstanceState?.getString("navigation_action")?.let(reset::request)
         }
@@ -44,6 +48,10 @@ class MainActivity : ComponentActivity() {
         setTaskDescription(android.app.ActivityManager.TaskDescription(getString(R.string.app_name)))
         val permissionsLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             Log.d("MiracastApp", "Permissions granted: ${it.values.all { granted -> granted }}")
+            requestingPermissions = false
+            if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                rootAccess.checkIfNeeded()
+            }
         }
         val permissions = mutableListOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -51,7 +59,8 @@ class MainActivity : ComponentActivity() {
             permissions.add(Manifest.permission.POST_NOTIFICATIONS)
         }
         val ungranted = permissions.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        if (ungranted.isNotEmpty()) permissionsLauncher.launch(ungranted.toTypedArray())
+        requestingPermissions = ungranted.isNotEmpty()
+        if (requestingPermissions) permissionsLauncher.launch(ungranted.toTypedArray())
         setContent {
             MaterialTheme {
                 ResetCompletion(reset) { action ->
@@ -69,10 +78,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        resumed = true
+        if (!requestingPermissions) rootAccess.checkIfNeeded()
         deviceName = SettingsManager.deviceName
         val generation = intent.getLongExtra(MiracastService.EXTRA_SESSION_GENERATION, -1L)
         intent.removeExtra(MiracastService.EXTRA_SESSION_GENERATION)
         if (generation >= 0L) MiracastService.returnToPlayer(this, generation)
+    }
+
+    override fun onPause() {
+        resumed = false
+        super.onPause()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -85,6 +101,28 @@ class MainActivity : ComponentActivity() {
         val isServiceRunning by MiracastService.activeState.collectAsState()
         val playerSession by MiracastService.playerSession.collectAsState()
         val busy = reset.pending || reset.completedAction != null
+        if (resumed && !requestingPermissions && rootAccess.showNotice) {
+            if (rootAccess.result == RootAccessResult.GRANTED) {
+                LaunchedEffect(rootAccess) {
+                    android.widget.Toast.makeText(this@MainActivity, "Root access is available", android.widget.Toast.LENGTH_SHORT).show()
+                    rootAccess.dismissNotice()
+                }
+            } else {
+                AlertDialog(
+                    onDismissRequest = rootAccess::dismissNotice,
+                    title = { Text("Root access required") },
+                    text = {
+                        Text(when (rootAccess.result) {
+                            RootAccessResult.UNAVAILABLE -> "The su command could not be started. Make sure this device has a working Magisk/KernelSU installation."
+                            RootAccessResult.TIMED_OUT -> "The root check timed out. Approve any pending request in your root manager."
+                            else -> "Root access has not been granted to Miracast Sink."
+                        } + "\n\nOpen Magisk/KernelSU > Superuser, find Miracast Sink, and enable root access. If no permission request appears, enable the app manually, then return and tap Check again. The app cannot grant itself root access; no special module is required.")
+                    },
+                    confirmButton = { TextButton(onClick = rootAccess::check) { Text("Check again") } },
+                    dismissButton = { TextButton(onClick = rootAccess::dismissNotice) { Text("Not now") } },
+                )
+            }
+        }
         Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -103,6 +141,8 @@ class MainActivity : ComponentActivity() {
                             reset.error != null -> "Cleanup not confirmed"
                             playerSession != null -> "Miracast session active"
                             isServiceRunning -> "Ready to accept"
+                            rootAccess.checking -> "Checking root access…"
+                            rootAccess.result != RootAccessResult.GRANTED -> "Root access required"
                             else -> "Inactive"
                         }
                         Text("Status: $status", fontSize = 18.sp, fontWeight = FontWeight.Medium,
@@ -117,6 +157,7 @@ class MainActivity : ComponentActivity() {
                 Button(
                     onClick = {
                         if (isServiceRunning) reset.request("stop")
+                        else if (rootAccess.result != RootAccessResult.GRANTED) rootAccess.check()
                         else {
                             try {
                                 startForegroundService(Intent(this@MainActivity, MiracastService::class.java).setAction(MiracastService.ACTION_START))
@@ -125,10 +166,17 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     },
-                    enabled = !busy && reset.error == null,
+                    enabled = !busy && reset.error == null && (isServiceRunning || !rootAccess.checking),
                     modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = if (isServiceRunning) Color(0xFFDC2626) else Color(0xFF2563EB)),
-                ) { Text(if (isServiceRunning) "STOP MIRACAST SINK" else "START MIRACAST SINK", fontWeight = FontWeight.Bold) }
+                ) {
+                    Text(when {
+                        isServiceRunning -> "STOP MIRACAST SINK"
+                        rootAccess.checking -> "CHECKING ROOT ACCESS…"
+                        rootAccess.result != RootAccessResult.GRANTED -> "CHECK ROOT ACCESS"
+                        else -> "START MIRACAST SINK"
+                    }, fontWeight = FontWeight.Bold)
+                }
                 playerSession?.let { session ->
                     OutlinedButton(
                         onClick = { MiracastService.returnToPlayer(this@MainActivity, session.generation) },
